@@ -104,16 +104,36 @@ pip install -r requirements.txt
 
 This produces `dist/WhatsAppClient-windows-x86_64.zip`.
 
-## Automated releases
+## Releases
 
 `.github/workflows/release.yml` builds all three platforms and publishes a GitHub release. It runs on a `v*` tag push (or manually via `workflow_dispatch`) and:
 
 1. Verifies the tag matches `APP_VERSION` in `main.py`.
 2. Builds the Linux AppImage, macOS DMG and Windows ZIP in parallel.
 3. Generates a `.sha256` sidecar for each artifact.
-4. Creates the GitHub release with the generated release notes.
+4. Creates the GitHub release with generated release notes.
 
-To cut a release: bump `APP_VERSION`, commit, tag `vX.Y.Z`, and push the tag. Manual builds use the same scripts the workflow calls.
+To cut a release: bump `APP_VERSION`, commit, tag `vX.Y.Z`, and push the tag. Make sure the tag points at the commit containing the fix — an old tag will run the old workflow.
+
+Manual fallback (same scripts the workflow calls):
+
+```bash
+# Linux
+bash scripts/build_appimage.sh
+python3 scripts/generate_checksums.py WhatsAppClient-x86_64.AppImage
+
+# macOS
+bash scripts/build_mac.sh && bash scripts/build_dmg.sh
+python3 scripts/generate_checksums.py dist/WhatsAppClient.dmg
+
+# Windows (PowerShell)
+./scripts/build_windows.ps1
+
+# Publish
+git tag -a vX.Y.Z -m "vX.Y.Z"
+git push origin main && git push origin vX.Y.Z
+gh release create vX.Y.Z /path/to/artifacts/* --title "vX.Y.Z" --generate-notes
+```
 
 ## Using the AppImage
 
