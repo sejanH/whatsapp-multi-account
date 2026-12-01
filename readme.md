@@ -139,6 +139,17 @@ git push origin main && git push origin vX.Y.Z
 gh release create vX.Y.Z /path/to/artifacts/* --title "vX.Y.Z" --generate-notes
 ```
 
+### macOS signing and notarization
+
+The macOS job signs and notarizes the app when these repository secrets are set; otherwise it produces an unsigned DMG that Gatekeeper will warn about:
+
+- `MACOS_CERT_P12` — your **Developer ID Application** certificate exported as `.p12`, then base64-encoded (`base64 cert.p12`).
+- `MACOS_CERT_PASSWORD` — the `.p12` import password.
+- `MACOS_SIGNING_IDENTITY` — the full certificate name, e.g. `Developer ID Application: Your Name (TEAMID)`.
+- `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID` — Apple ID, an app-specific password, and Developer Team ID for notarization.
+
+Requires a paid Apple Developer Program membership. The entitlements used for QtWebEngine's JIT are in `packaging/entitlements.plist`.
+
 ## Using the AppImage
 
 1. Make it executable:
