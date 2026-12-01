@@ -1,0 +1,119 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version-check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify tag matches APP_VERSION
+        id: check
+        run: |
+          VERSION=$(python -c "import re; print(re.search(r'APP_VERSION = \"([^\"]+)\"', open('main.py').read()).group(1))")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_NAME" == v* ]]; then
+            TAG="${GITHUB_REF_NAME#v}"
+            if [[ "$TAG" != "$VERSION" ]]; then
+              echo "Tag v$TAG does not match APP_VERSION $VERSION" >&2
+              exit 1
+            fi
+          fi
+
+  linux:
+    needs: version-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Build AppImage
+        run: bash scripts/build_appimage.sh
+      - name: Generate checksum
+        run: python scripts/generate_checksums.py WhatsAppClient-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            WhatsAppClient-x86_64.AppImage
+            WhatsAppClient-x86_64.AppImage.sha256
+          if-no-files-found: error
+
+  mac:
+    needs: version-check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Build app bundle and DMG
+        run: |
+          bash scripts/build_mac.sh
+          bash scripts/build_dmg.sh
+      - name: Generate checksum
+        run: python scripts/generate_checksums.py dist/WhatsAppClient.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: |
+            dist/WhatsAppClient.dmg
+            dist/WhatsAppClient.dmg.sha256
+          if-no-files-found: error
+
+  windows:
+    needs: version-check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Build ZIP archive
+        shell: pwsh
+        run: ./scripts/build_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/WhatsAppClient-windows-x86_64.zip
+            dist/WhatsAppClient-windows-x86_64.zip.sha256
+          if-no-files-found: error
+
+  release:
+    needs: [version-check, linux, mac, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes

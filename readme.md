@@ -5,14 +5,17 @@ A PyQt6-based desktop application that allows you to run multiple WhatsApp Web a
 ## Features
 
 - **Multi-Account Support**: Run multiple WhatsApp accounts simultaneously
-- **Tabbed Interface**: Easy switching between different accounts
+- **Tabbed Interface**: Easy switching between different accounts; add, rename and remove accounts at runtime
 - **Persistent Sessions**: Each account maintains its own login session and cookies
 - **Separate Storage**: Unique storage path for each account profile
+- **Desktop Notifications**: Per-account notifications with unread badges on tabs and in the tray
+- **Background Mode**: Minimize to tray, start at login, and start hidden
+- **Shortcuts**: `Ctrl+1`–`Ctrl+9` switch accounts, `Ctrl+Q` quits, `Esc` hides to tray
 - **Custom User-Agent**: Optimized user agent to avoid "Browser not supported" messages
 
 ## Requirements
 
-- Python 3.6 or higher
+- Python 3.8 or higher
 - PyQt6
 - PyQt6-WebEngine
 - PyInstaller (for building the executable)
@@ -46,6 +49,27 @@ pip install -r requirements.txt
 python3 main.py
 ```
 
+## Accounts
+
+Use the **+** button in the top-right corner to add an account, or right-click a tab to rename/remove it. The ⚙ menu has the same actions. Removing an account can optionally delete its stored session data. The account list is stored in `~/.config/whatsapp-pyqt/settings.json`; each account's profile stays in `~/.config/whatsapp-pyqt/<account-id>/`.
+
+Only one instance can run at a time — launching a second copy simply brings the existing window to the front.
+
+## Notifications & Background Mode
+
+Options are in the ⚙ menu (and the tray icon menu):
+
+- **Allow Notifications** — grants notification permission to WhatsApp Web and forwards messages to the system tray. Enabled by default.
+- **Allow Camera / Microphone** — opt-in permission for WhatsApp calls. Disabled by default.
+- **Check Updates on Startup** — disable to skip the GitHub check; manual checks still work.
+- **Run in Background** — clicking the window's × hides it to the tray instead of quitting. Use the tray icon to show the window or quit. Enabled by default. Tabs are never suspended in this mode, so both accounts keep receiving notifications.
+- **Run at Startup** — registers a per-user login item: a LaunchAgent on macOS, a `Run` registry value on Windows, or an XDG autostart entry on Linux.
+- **Start Minimized** — launch directly into the tray (useful together with Run at Startup).
+
+Unread counts appear on each tab and as a badge on the tray icon. Clicking a notification switches to the account that received it.
+
+Settings are stored in `~/.config/whatsapp-pyqt/settings.json`.
+
 ## AppImage (Linux)
 
 1. Install build tools (PyInstaller, appimagetool).
@@ -70,6 +94,26 @@ The resulting `WhatsAppClient-x86_64.AppImage` will be created in the project ro
    ```
 
 The resulting `WhatsAppClient.app` will be created in `dist/`.
+
+## Windows (.zip)
+
+```powershell
+pip install -r requirements.txt
+./scripts/build_windows.ps1
+```
+
+This produces `dist/WhatsAppClient-windows-x86_64.zip`.
+
+## Automated releases
+
+`.github/workflows/release.yml` builds all three platforms and publishes a GitHub release. It runs on a `v*` tag push (or manually via `workflow_dispatch`) and:
+
+1. Verifies the tag matches `APP_VERSION` in `main.py`.
+2. Builds the Linux AppImage, macOS DMG and Windows ZIP in parallel.
+3. Generates a `.sha256` sidecar for each artifact.
+4. Creates the GitHub release with the generated release notes.
+
+To cut a release: bump `APP_VERSION`, commit, tag `vX.Y.Z`, and push the tag. Manual builds use the same scripts the workflow calls.
 
 ## Using the AppImage
 
