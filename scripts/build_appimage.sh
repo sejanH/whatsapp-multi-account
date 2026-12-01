@@ -6,7 +6,6 @@ ROOT_REAL_DIR="$(readlink -f "${ROOT_DIR}")"
 APP_NAME="WhatsAppClient"
 APP_DIR="${ROOT_REAL_DIR}/AppDir"
 ICON_SRC="${ROOT_REAL_DIR}/whatsapp_icon.png"
-SPEC_FILE="${ROOT_REAL_DIR}/WhatsAppClient.spec"
 PRUNE_SCRIPT="${ROOT_REAL_DIR}/scripts/prune_appdir.sh"
 DIST_APP_DIR="${ROOT_REAL_DIR}/dist/${APP_NAME}"
 PYI_CACHE_DIR="${ROOT_REAL_DIR}/.pyinstaller-cache"
@@ -24,7 +23,29 @@ else
   exit 1
 fi
 
-PYINSTALLER_CONFIG_DIR="${PYI_CACHE_DIR}" "${PYI_BIN}" --clean "${SPEC_FILE}"
+PYINSTALLER_CONFIG_DIR="${PYI_CACHE_DIR}" "${PYI_BIN}" --clean \
+  --onedir \
+  --name "${APP_NAME}" \
+  --noconfirm \
+  --optimize 2 \
+  --strip \
+  --exclude-module tkinter \
+  --exclude-module unittest \
+  --exclude-module pydoc \
+  --exclude-module doctest \
+  --exclude-module test \
+  --exclude-module distutils \
+  --exclude-module setuptools \
+  --exclude-module pip \
+  --exclude-module wheel \
+  --exclude-module numpy \
+  --exclude-module pandas \
+  --exclude-module matplotlib \
+  --exclude-module scipy \
+  --exclude-module IPython \
+  --exclude-module jupyter \
+  --exclude-module pytest \
+  "${ROOT_REAL_DIR}/main.py"
 
 rm -rf "${APP_DIR}"
 mkdir -p "${APP_DIR}/usr/bin"
