@@ -72,7 +72,11 @@ Settings are stored in `~/.config/whatsapp-pyqt/settings.json`.
 
 ## AppImage (Linux)
 
-1. Install build tools (PyInstaller, appimagetool).
+1. Install build tools (PyInstaller and `libfuse2` — `appimagetool` needs it to run):
+   ```bash
+   sudo apt-get install libfuse2
+   pip install -r requirements.txt
+   ```
 2. Build the AppImage:
    ```bash
    bash scripts/build_appimage.sh
