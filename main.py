@@ -40,7 +40,7 @@ from PyQt6.QtGui import (
     QFont,
 )
 
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 GITHUB_REPO = "sejanH/whatsapp-multi-account"
 GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 WHATSAPP_WEB_URL = "https://web.whatsapp.com"
