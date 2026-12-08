@@ -45,6 +45,7 @@ PYINSTALLER_CONFIG_DIR="${PYI_CACHE_DIR}" "${PYI_BIN}" --clean \
   --exclude-module IPython \
   --exclude-module jupyter \
   --exclude-module pytest \
+  --add-data "${ICON_SRC}:." \
   "${ROOT_REAL_DIR}/main.py"
 
 rm -rf "${APP_DIR}"

@@ -6,10 +6,10 @@ import platform
 import json
 import re
 import plistlib
+import ssl
+import subprocess
 import threading
-import time
 from urllib.request import urlopen, Request
-from urllib.error import URLError, HTTPError
 
 from PyQt6.QtCore import QUrl, QObject, pyqtSignal, Qt, QTimer, QEvent
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
@@ -64,6 +64,88 @@ DEFAULT_SETTINGS = {
     "start_minimized": False,
     "accounts": DEFAULT_ACCOUNTS,
 }
+
+
+def resource_path(name):
+    """Locate a bundled data file in source runs and PyInstaller builds."""
+    base = getattr(sys, "_MEIPASS", None) or os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base, name)
+
+
+ICON_PATH = resource_path("whatsapp_icon.png")
+
+# Frozen Python carries the CA paths of the machine it was built on, which do not
+# exist on users' machines (always the case on macOS, and on non-Debian distros
+# for the AppImage). Fall back to the well-known system bundles.
+_CA_BUNDLE_CANDIDATES = (
+    "/etc/ssl/cert.pem",  # macOS, Alpine, Arch (symlink)
+    "/etc/ssl/certs/ca-certificates.crt",  # Debian, Ubuntu, Arch, Gentoo
+    "/etc/pki/tls/certs/ca-bundle.crt",  # Fedora, RHEL, CentOS
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",  # Fedora, RHEL
+    "/etc/ssl/ca-bundle.pem",  # openSUSE
+    "/usr/local/etc/openssl/cert.pem",
+    "/opt/homebrew/etc/openssl@3/cert.pem",
+)
+
+
+def make_ssl_context():
+    context = ssl.create_default_context()
+    if context.cert_store_stats().get("x509_ca", 0):
+        return context
+    for path in _CA_BUNDLE_CANDIDATES:
+        if os.path.isfile(path):
+            try:
+                context.load_verify_locations(cafile=path)
+                break
+            except (OSError, ssl.SSLError):
+                continue
+    return context
+
+
+def clean_child_env():
+    """Environment for launching system programs (browser, file manager).
+
+    PyInstaller and the AppImage point LD_LIBRARY_PATH and Qt variables at the
+    bundled libraries; passing those on makes xdg-open's browser crash or open
+    nothing at all.
+    """
+    env = dict(os.environ)
+    original = env.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original:
+        env["LD_LIBRARY_PATH"] = original
+    else:
+        env.pop("LD_LIBRARY_PATH", None)
+    for key in list(env):
+        if key.startswith(("QT_", "QTWEBENGINE_", "PYTHON")) or key in {
+            "APPDIR",
+            "APPIMAGE",
+            "ARGV0",
+            "OWD",
+            "QML2_IMPORT_PATH",
+            "QTWEBENGINEPROCESS_PATH",
+        }:
+            env.pop(key, None)
+    return env
+
+
+def open_external(url):
+    """Open a URL or local folder with the system handler."""
+    if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
+        opener = shutil.which("xdg-open")
+        if opener:
+            try:
+                subprocess.Popen(
+                    [opener, url.toString()],
+                    env=clean_child_env(),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                return
+            except OSError:
+                pass
+    QDesktopServices.openUrl(url)
 
 
 def _normalize_accounts(value):
@@ -133,6 +215,11 @@ def activate_existing_instance():
 def launch_arguments():
     """Command used to (re)start the app, for source runs and packaged builds."""
     if getattr(sys, "frozen", False):
+        # Inside an AppImage sys.executable lives in a temporary mount that is
+        # gone after exit; the AppImage file itself is the stable entry point.
+        appimage = os.environ.get("APPIMAGE")
+        if appimage and os.path.isfile(appimage):
+            return [appimage]
         executable = sys.executable
         if platform.system() == "Darwin" and ".app/Contents/MacOS/" in executable:
             app_bundle = executable.split(".app/Contents/MacOS/", 1)[0] + ".app"
@@ -281,30 +368,39 @@ def _version_tuple(value):
 
 
 class UpdateChecker(QObject):
-    update_available = pyqtSignal(str)
+    update_available = pyqtSignal(str, str)
     no_update = pyqtSignal()
-    check_failed = pyqtSignal()
+    check_failed = pyqtSignal(str)
 
     def run(self):
+        # Runs on a worker thread: every exit path must emit exactly one signal,
+        # otherwise the window keeps thinking a check is still in progress.
         try:
-            req = Request(GITHUB_API_URL, headers={"User-Agent": "WhatsAppClient"})
-            with urlopen(req, timeout=3) as resp:
+            req = Request(
+                GITHUB_API_URL,
+                headers={
+                    "User-Agent": f"WhatsAppClient/{APP_VERSION}",
+                    "Accept": "application/vnd.github+json",
+                },
+            )
+            with urlopen(req, timeout=10, context=make_ssl_context()) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            if data.get("prerelease") or data.get("draft"):
+            if not isinstance(data, dict) or data.get("prerelease") or data.get("draft"):
                 self.no_update.emit()
                 return
 
-            latest_tag = data.get("tag_name", "").strip()
+            latest_tag = str(data.get("tag_name") or "").strip()
             if not latest_tag:
                 self.no_update.emit()
                 return
             if _version_tuple(latest_tag) > _version_tuple(APP_VERSION):
-                self.update_available.emit(latest_tag)
+                url = data.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases/latest"
+                self.update_available.emit(latest_tag, str(url))
                 return
 
             self.no_update.emit()
-        except (URLError, HTTPError, ValueError, TimeoutError):
-            self.check_failed.emit()
+        except Exception as exc:  # noqa: BLE001 - report any failure to the UI
+            self.check_failed.emit(str(getattr(exc, "reason", None) or exc))
 
 class WhatsAppAccount(QWebEngineView):
     unread_changed = pyqtSignal(str, int)
@@ -323,9 +419,8 @@ class WhatsAppAccount(QWebEngineView):
             os.makedirs(storage_path)
 
         # Create the profile and set storage
-        icon_path = os.path.join(os.path.dirname(__file__), 'whatsapp_icon.png')
-        if os.path.exists(icon_path):
-            self.setWindowIcon(QIcon(icon_path))
+        if os.path.exists(ICON_PATH):
+            self.setWindowIcon(QIcon(ICON_PATH))
         
         self.profile = QWebEngineProfile(profile_name, self)
         self.profile.setPersistentStoragePath(storage_path)
@@ -354,7 +449,7 @@ class WhatsAppAccount(QWebEngineView):
         self.setUrl(QUrl(WHATSAPP_WEB_URL))
 
     def _open_external_url(self, url):
-        QDesktopServices.openUrl(url)
+        open_external(url)
 
     def _on_download_requested(self, download):
         downloads_path = os.path.expanduser("~/Downloads/WhatsApp")
@@ -449,8 +544,8 @@ class MainWindow(QMainWindow):
 
         self.settings = load_settings()
         self._unread = {}
-        icon_path = os.path.join(os.path.dirname(__file__), "whatsapp_icon.png")
-        self._base_icon = QIcon(icon_path)
+        self._base_icon = QIcon(ICON_PATH)
+        self.setWindowIcon(self._base_icon)
         self._badged_icons = {}
         self._setup_tray()
 
@@ -669,9 +764,9 @@ class MainWindow(QMainWindow):
 
     def _setup_tray(self):
         self.tray_icon = QSystemTrayIcon(self)
-        icon_path = os.path.join(os.path.dirname(__file__), "whatsapp_icon.png")
-        if os.path.exists(icon_path):
-            self.tray_icon.setIcon(QIcon(icon_path))
+        # A tray icon without an image is never shown (macOS) and its
+        # notifications are dropped, so always give it the base icon.
+        self.tray_icon.setIcon(self._base_icon)
         self.tray_icon.setToolTip("WhatsApp Multi-Account")
 
         tray_menu = QMenu(self)
@@ -750,6 +845,11 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         if not self._quitting and self.settings.get("run_in_background", True):
             event.ignore()
+            if not QSystemTrayIcon.isSystemTrayAvailable():
+                # No tray (e.g. stock GNOME): hiding would leave no way back
+                # to the window, so keep it reachable from the taskbar/dock.
+                self.showMinimized()
+                return
             self.hide()
             self.tray_icon.showMessage(
                 "WhatsApp Multi-Account",
@@ -1008,7 +1108,7 @@ class MainWindow(QMainWindow):
             downloads_path = os.path.expanduser("~/Downloads")
         if not os.path.isdir(downloads_path):
             downloads_path = os.path.expanduser("~")
-        QDesktopServices.openUrl(QUrl.fromLocalFile(downloads_path))
+        open_external(QUrl.fromLocalFile(downloads_path))
 
     def _on_tab_changed(self, index):
         account = self._account_at(index)
@@ -1104,9 +1204,8 @@ class MainWindow(QMainWindow):
         thread = threading.Thread(target=self._update_checker.run, daemon=True)
         thread.start()
 
-    def _on_update_available(self, latest_tag):
+    def _on_update_available(self, latest_tag, releases_url):
         self._update_check_in_progress = False
-        releases_url = f"https://github.com/{GITHUB_REPO}/releases"
         msg = QMessageBox(self)
         msg.setWindowTitle("Update Available")
         msg.setText(
@@ -1120,17 +1219,21 @@ class MainWindow(QMainWindow):
         msg.addButton("Close", QMessageBox.ButtonRole.RejectRole)
         msg.exec()
         if msg.clickedButton() is open_btn:
-            QDesktopServices.openUrl(QUrl(releases_url))
+            open_external(QUrl(releases_url))
 
     def _on_no_update_available(self):
         self._update_check_in_progress = False
         if self._manual_update_check:
             QMessageBox.information(self, "No Updates", f"You are up to date ({APP_VERSION}).")
 
-    def _on_update_check_failed(self):
+    def _on_update_check_failed(self, reason):
         self._update_check_in_progress = False
         if self._manual_update_check:
-            QMessageBox.warning(self, "Update Check Failed", "Could not check for updates right now.")
+            QMessageBox.warning(
+                self,
+                "Update Check Failed",
+                f"Could not check for updates right now.\n\n{reason}",
+            )
 
 
 if __name__ == "__main__":

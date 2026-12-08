@@ -37,6 +37,7 @@ New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
   --exclude-module jupyter `
   --exclude-module pytest `
   --icon (Join-Path $Root 'whatsapp_icon.png') `
+  --add-data "$(Join-Path $Root 'whatsapp_icon.png');." `
   (Join-Path $Root 'main.py')
 
 if ($LASTEXITCODE -ne 0) {
